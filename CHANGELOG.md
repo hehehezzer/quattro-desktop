@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased — Desktop audio routing
+
+- Preserve virtual mix/loopback streams and explicitly immovable streams during equalizer playback migration, preventing microphone/mix audio from being redirected to physical speakers.
+- Add behavior-focused recovery and activation regressions, replacing an audio source-text assertion.
+- Document hardware-local WirePlumber fallback priorities and output-only history recovery without resetting microphone, volume or mute settings.
+
 ## Unreleased — Selectable Arch setup and focused onboarding
 
 - Secure every core-install and CI virtual environment with the Python advisory's hash-checked pip 26.2.2 wheel before package installation, including reused and pip-less environments.
