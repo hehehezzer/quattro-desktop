@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased — Multi-account native omp usage
+
+- Display independent native omp Codex usage for Accounts 1, 2 and 3 (`openai-codex`, `openai-codex2`, `openai-codex3`), preserving the canonical Account 1 bar readout and independent per-account saved limits on partial failure.
+
 ## Unreleased — Native memory rejection diagnostics
 
 - Distinguish expected memory conflicts, denied operations, invalid arguments and inaccessible memories from actual configuration/runtime/storage outages across native and MCP clients.

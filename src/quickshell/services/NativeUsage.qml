@@ -16,7 +16,12 @@ QtObject {
         snapshot = Object.assign({}, snapshot, {
             stale: true,
             status: snapshot.primary ? "stale" : "unavailable",
-            message: "Native usage helper unavailable. Showing saved limits."
+            message: "Native usage helper unavailable. Showing saved limits.",
+            accounts: (snapshot.accounts || []).map(account => Object.assign({}, account, {
+                stale: true,
+                status: account.primary ? "stale" : "unavailable",
+                message: "Native usage helper unavailable. Showing saved limits."
+            })),
         })
     }
 

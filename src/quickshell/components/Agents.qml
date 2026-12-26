@@ -33,7 +33,7 @@ Scope {
     readonly property string helper: Quickshell.env("HOME") + "/.local/bin/quattro_intelligence_panel.py"
     readonly property var projects: array(dashboard.projects)
     readonly property var currentProject: projects.find(item => item.id === project) || ({})
-    readonly property var accounts: NativeUsage.snapshot.primary ? [NativeUsage.snapshot] : []
+    readonly property var accounts: array(NativeUsage.snapshot.accounts)
     readonly property bool compact: intelligenceWindow.width < 580
     readonly property var retrievalInfo: mode !== "memory" && searchState === "ready" ? searchMeta : dashboard
 

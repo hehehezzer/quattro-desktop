@@ -102,6 +102,26 @@ class NativeUsageNormalizationTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     usage.normalize({"reports": reports})
 
+    def test_numbered_accounts_do_not_share_limits_or_export_identity(self):
+        data = payload()
+        for provider, fraction in (("openai-codex2", 0.25), ("openai-codex3", 0.8)):
+            report = copy.deepcopy(data["reports"][0])
+            report.update({"provider": provider, "accountId": "private-account", "email": "private@example.test"})
+            report["limits"] = [quota(fraction=fraction)]
+            report["limits"][0]["scope"] = {"provider": provider}
+            data["reports"].append(report)
+        for provider, expected in (("openai-codex", 19.3), ("openai-codex2", 25), ("openai-codex3", 80)):
+            result = usage.normalize(data, provider)
+            self.assertEqual(result["primary"]["usedPercent"], expected)
+            self.assertNotIn("private-account", json.dumps(result))
+            self.assertNotIn("private@example.test", json.dumps(result))
+
+    def test_model_scope_and_wrong_provider_scope_are_not_account_limits(self):
+        for scope in ({"model": "gpt-example"}, {"provider": "openai-codex3"}):
+            data = payload()
+            data["reports"][0]["limits"][0]["scope"] = scope
+            with self.assertRaises(ValueError):
+                usage.normalize(data)
 
 class NativeUsageCacheTests(unittest.TestCase):
     def setUp(self):
@@ -190,6 +210,25 @@ class NativeUsageCacheTests(unittest.TestCase):
                     self.assertEqual(result["stale"], status == "stale")
                     self.assertEqual(result["fetchedAt"], NOW * 1000)
 
+    def test_partial_refresh_preserves_only_failed_account_and_updates_others(self):
+        def all_accounts(fractions):
+            data = {"reports": []}
+            for provider, fraction in zip(usage.PROVIDERS, fractions):
+                report = payload([quota(fraction=fraction)])["reports"][0]
+                report["provider"] = provider
+                data["reports"].append(report)
+            return data
+
+        baseline = self.refresh(all_accounts((0.1, 0.2, 0.3)))
+        data = all_accounts((0.4, 0.5, 0.6))
+        data["reports"] = [data["reports"][0], data["reports"][2]]
+        saved_two = usage.cache_path("openai-codex2").read_bytes()
+        result = self.refresh(data)
+        self.assertEqual(result["primary"]["usedPercent"], 40)
+        self.assertEqual([item["primary"]["usedPercent"] for item in result["accounts"]], [40, 20, 60])
+        self.assertEqual([item["status"] for item in result["accounts"]], ["live", "stale", "live"])
+        self.assertEqual(usage.cache_path("openai-codex2").read_bytes(), saved_two)
+        self.assertEqual(result["accounts"][1]["fetchedAt"], baseline["accounts"][1]["fetchedAt"])
 
 @unittest.skipUnless(os.name == "posix", "Desktop source launchers require POSIX")
 class NativeUsageLauncherTests(unittest.TestCase):
