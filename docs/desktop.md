@@ -40,28 +40,29 @@ source lyric timestamps cannot be corrected by a UI sampling interval.
 
 ## Native omp usage limits
 
-The bar and Agents limit meter consume one shared `NativeUsage` singleton.
+The bar and Intelligence panel consume one shared `NativeUsage` singleton.
 `quattro_native_usage.py`, installed in `~/.local/bin`, collects supported native
-`omp usage --json --redact --no-extensions --provider openai-codex` reports.
-This avoids mistaking an obsolete isolated Codex login for the account used by
-omp. Usage is read-only: the Intelligence panel does not expose login, credential
-selection or account-switching controls.
+`omp usage --json --redact --no-extensions` reports, loading only the explicit
+`~/.omp/agent/extensions/codex-accounts.ts` extension when present.
+Account 1 remains the canonical `openai-codex` provider; Account 2 and Account 3
+use `openai-codex2` and `openai-codex3`. Usage is read-only: the Intelligence
+panel does not expose login, credential selection or account-switching controls.
 
 Collection runs every two minutes with a 35-second timeout and no overlapping
-worker. Opening the Agents panel or selecting **Refresh native limits** uses
-the same singleton; per-monitor bars only update their reset countdowns.
-Only ordinary Codex primary/secondary windows, plan and refresh metadata reach
-QML. Native millisecond reset timestamps are converted to seconds. An absent
-five-hour window is omitted, never invented as zero usage. Multiple native
-Codex reports are treated as ambiguous, rather than choosing an arbitrary
-pooled account or labeling it as a legacy desktop account.
+worker. Opening Intelligence or choosing **Refresh** uses the same singleton;
+per-monitor bars retain the canonical Account 1 readout. Only account-wide
+primary/secondary windows, plan and refresh metadata reach QML. Native
+millisecond reset timestamps are converted to seconds. An absent five-hour
+window is omitted, never invented as zero usage. Multiple reports for one
+provider are ambiguous; a failure for one account does not erase another's quota.
 
-The private, atomically replaced
-`~/.local/state/quattro/agents/usage/native-omp.json` preserves last-known-good
-limits. Failed refreshes, snapshots older than fifteen minutes and passed reset
-times display **SAVED**, not **LIVE**. Missing limits display **UNAVAILABLE**.
-Messages are fixed recovery categories; raw provider output, credentials and
-account identifiers are not copied into QML or the display cache.
+Private, atomically replaced files under `~/.local/state/quattro/agents/usage/`
+preserve independent last-known-good limits: `native-omp.json` (Account 1),
+`native-openai-codex2.json` and `native-openai-codex3.json`. Failed refreshes,
+snapshots older than fifteen minutes and passed reset times display **Saved**,
+not **Live**. Missing limits display **Unavailable**. Messages are fixed recovery
+categories; raw provider output, credentials and account identifiers are not
+copied into QML or the display cache.
 
 ```bash
 qs ipc call usage status
@@ -71,8 +72,9 @@ qs ipc call usage refresh
 These commands collect/display limits, not session control. The helper never
 invokes login, logout, account switching, invalidation or process-group
 cancellation. Native SDK collection may refresh its own caches or OAuth state;
-`--provider` filters reported output and is not a network-isolation guarantee.
-Do not restart agent brokers, close terminals or modify ongoing native client sessions while maintaining desktop assets.
+this supported usage command is not a network-isolation guarantee.
+Do not restart agent brokers, close terminals or modify ongoing native client
+sessions while maintaining desktop assets.
 
 ## Terminal integration
 

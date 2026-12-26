@@ -16,15 +16,16 @@ import time
 HOME = Path.home()
 CACHE = Path(os.environ.get("XDG_STATE_HOME", HOME / ".local/state")) / "quattro/agents/usage/native-omp.json"
 MAX_AGE_SECONDS = 900
+PROVIDERS = ("openai-codex", "openai-codex2", "openai-codex3")
 
 
 def number(value):
     return type(value) in (int, float) and math.isfinite(value)
 
 
-def normalize(payload):
+def normalize(payload, provider="openai-codex"):
     reports = [report for report in payload.get("reports", [])
-               if isinstance(report, dict) and report.get("provider") == "openai-codex"]
+               if isinstance(report, dict) and report.get("provider") == provider]
     # Never attribute an arbitrary pooled account to the legacy desktop selection.
     if len(reports) != 1:
         raise ValueError("ambiguous or unavailable native account")
@@ -37,6 +38,9 @@ def normalize(payload):
         if not isinstance(limit, dict) or limit.get("id") not in (
             "openai-codex:primary", "openai-codex:secondary"
         ):
+            continue
+        scope = limit.get("scope") or {}
+        if scope.get("model") or scope.get("provider", provider) != provider:
             continue
         amount = limit.get("amount") or {}
         window = limit.get("window") or {}
@@ -66,7 +70,7 @@ def normalize(payload):
     if not isinstance(plan, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,32}", plan):
         plan = None
     return {
-        "schemaVersion": 1, "source": "omp", "alias": "omp · Codex",
+        "schemaVersion": 1, "source": "omp", "provider": provider, "alias": "omp · Codex",
         "loggedIn": True, "authenticationRequired": False, "plan": plan,
         "primary": windows[0], "secondary": windows[1] if len(windows) > 1 else None,
         "lastSuccessfulRefresh": dt.datetime.fromtimestamp(fetched / 1000, dt.timezone.utc).isoformat(),
@@ -74,23 +78,28 @@ def normalize(payload):
     }
 
 
-def publish(snapshot):
-    CACHE.parent.mkdir(parents=True, exist_ok=True)
-    fd, temporary = tempfile.mkstemp(prefix=".native-omp-", dir=CACHE.parent)
+def cache_path(provider):
+    return CACHE if provider == "openai-codex" else CACHE.with_name(f"native-{provider}.json")
+
+
+def publish(snapshot, provider="openai-codex"):
+    destination = cache_path(provider)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(prefix=".native-omp-", dir=destination.parent)
     try:
         with os.fdopen(fd, "w") as stream:
             json.dump(snapshot, stream, allow_nan=False)
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(temporary, CACHE)
+        os.replace(temporary, destination)
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
 
 
-def saved():
+def saved(provider="openai-codex"):
     try:
-        data = CACHE.read_bytes()
+        data = cache_path(provider).read_bytes()
         if len(data) > 16384:
             return {}
         value = json.loads(data)
@@ -99,31 +108,8 @@ def saved():
         return {}
 
 
-def main():
-    snapshot = saved()
-    error = ""
-    try:
-        search_path = str(HOME / ".local/bin") + os.pathsep + os.environ.get("PATH", os.defpath)
-        command = shutil.which("omp", path=search_path)
-        if command is None:
-            raise FileNotFoundError("omp")
-        result = subprocess.run(
-            [command, "usage", "--json", "--redact",
-             "--no-extensions", "--provider", "openai-codex"],
-            cwd=HOME, env={"HOME": str(HOME),
-                          "PATH": search_path,
-                          "LANG": "C.UTF-8"},
-            capture_output=True, timeout=35, check=True,
-        )
-        if len(result.stdout) > 1048576:
-            raise ValueError("oversized quota response")
-        snapshot = normalize(json.loads(result.stdout))
-        publish(snapshot)
-    except subprocess.TimeoutExpired:
-        error = "Native usage refresh timed out."
-    except (OSError, ValueError, TypeError, AttributeError, subprocess.CalledProcessError):
-        # Raw provider output and credential/account metadata never reach QML or disk.
-        error = "Native Codex limits unavailable. Check omp /usage."
+def display(snapshot, error=""):
+    snapshot = dict(snapshot)
     fetched = snapshot.get("fetchedAt")
     stale = bool(error) or not number(fetched) or time.time() * 1000 - fetched > MAX_AGE_SECONDS * 1000
     if any(number(window.get("resetAt")) and window["resetAt"] < time.time()
@@ -135,6 +121,47 @@ def main():
         "status": "stale" if has_limits and stale else "live" if has_limits else "unavailable",
         "message": error or ("Showing saved native limits." if stale else "Native omp Codex limits"),
     })
+    return snapshot
+
+
+def main():
+    snapshots = {provider: saved(provider) for provider in PROVIDERS}
+    errors = {}
+    try:
+        search_path = str(HOME / ".local/bin") + os.pathsep + os.environ.get("PATH", os.defpath)
+        command = shutil.which("omp", path=search_path)
+        if command is None:
+            raise FileNotFoundError("omp")
+        args = [command, "usage", "--json", "--redact", "--no-extensions"]
+        extension = HOME / ".omp/agent/extensions/codex-accounts.ts"
+        if extension.is_file():
+            args.extend(["--extension", str(extension)])
+        result = subprocess.run(
+            args, cwd=HOME, env={"HOME": str(HOME), "PATH": search_path, "LANG": "C.UTF-8"},
+            capture_output=True, timeout=35, check=True,
+        )
+        if len(result.stdout) > 1048576:
+            raise ValueError("oversized quota response")
+        payload = json.loads(result.stdout)
+        for provider in PROVIDERS:
+            try:
+                fresh = normalize(payload, provider)
+                publish(fresh, provider)
+                snapshots[provider] = fresh
+            except (OSError, ValueError, TypeError, AttributeError):
+                errors[provider] = "Limits unavailable. Check omp /usage or this account's login."
+    except subprocess.TimeoutExpired:
+        errors = dict.fromkeys(PROVIDERS, "Native usage refresh timed out.")
+    except (OSError, ValueError, TypeError, AttributeError, subprocess.CalledProcessError):
+        # Raw provider output and credential/account metadata never reach QML or disk.
+        errors = dict.fromkeys(PROVIDERS, "Native Codex limits unavailable. Check omp /usage.")
+    accounts = []
+    for index, provider in enumerate(PROVIDERS, 1):
+        account = display(snapshots[provider], errors.get(provider, ""))
+        account.update({"provider": provider, "alias": f"Account {index}"})
+        accounts.append(account)
+    snapshot = display(snapshots[PROVIDERS[0]], errors.get(PROVIDERS[0], ""))
+    snapshot["accounts"] = accounts
     print(json.dumps(snapshot, allow_nan=False))
 
 
