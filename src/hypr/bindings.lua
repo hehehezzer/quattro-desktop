@@ -84,7 +84,7 @@ hl.bind(
 -- Applications
 hl.bind(
     "SUPER + RETURN",
-    hl.dsp.exec_cmd("ghostty")
+    hl.dsp.exec_cmd("foot herdr")
 )
 
 hl.bind(

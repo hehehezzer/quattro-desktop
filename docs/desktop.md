@@ -74,29 +74,27 @@ cancellation. Native SDK collection may refresh its own caches or OAuth state;
 `--provider` filters reported output and is not a network-isolation guarantee.
 Do not restart agent brokers, close terminals or modify ongoing native client sessions while maintaining desktop assets.
 
-## Ghostty terminal integration
+## Terminal integration
 
-The desktop launch shortcut and startup terminal use Ghostty. The terminal keeps
-the account's Bash startup files, JetBrainsMono Nerd Font at 12 points, clipboard
-shortcuts, and an opaque Quattro palette. `quattro-theme` writes a separate
-Ghostty palette so font and shell preferences remain user-owned. Theme changes
-reload verified Ghostty windows through the documented Ctrl+Shift+Comma action.
-New windows use balanced 24/20-point padding, a steady cursor and no GTK
-titlebar. Matching wallpaper appears at 24% over an opaque theme-color base.
-The generated include clears old artwork if a theme image is missing.
-A builtin-only two-line Bash prompt can be sourced from
-`~/.config/ghostty/quattro-prompt.bash` when `TERM_PROGRAM=ghostty`; other
-terminal prompts stay unchanged. Existing shells keep their live prompt until
-their next normal startup. Foot stays installed and existing Foot sessions remain discoverable.
+The desktop launch shortcut and startup terminal run `foot herdr`: Foot hosts the
+Herdr workspace manager, which keeps panes alive across window closes. Foot keeps
+JetBrainsMono Nerd Font at 12 points, 24x20 centered padding, a steady block cursor
+and an opaque Quattro palette. `quattro-theme` writes the Foot palette and signals
+Foot to reload. Herdr uses `[theme] name = "terminal"` so its UI follows that palette,
+and `quattro-theme` sends SIGWINCH to attached `herdr` clients (never the server) so
+theme changes redraw without restarting panes. Foot cannot draw background artwork,
+so the terminal background is the flat palette color.
+A builtin-only two-line Bash prompt is sourced from `~/.config/foot/quattro-prompt.bash`
+when `TERM_PROGRAM=herdr`; other terminal prompts stay unchanged. Existing shells
+keep their live prompt until their next normal startup.
 
-Historical worker/window launchers are not installed by the desktop profile. Native client terminal behavior and permissions remain owned by the client.
+Herdr itself is not in the official repositories; install it separately
+(`~/.local/bin/herdr`) and keep `~/.config/herdr/config.toml` user-owned.
 
-`TERMINAL=ghostty` is the session preference. The XDG terminal priority file names
-`com.mitchellh.ghostty.desktop`; consumers of that specification additionally need
-the optional `xdg-terminal-exec` reference implementation. Native Files context
-menus require the separate optional `ghostty-nautilus` package. These integrations
-must be verified individually rather than assuming a single universal Linux
-default terminal setting.
+`TERMINAL=foot` is the session preference. The XDG terminal priority file names
+`foot.desktop`; consumers of that specification additionally need the optional
+`xdg-terminal-exec` reference implementation. These integrations must be verified
+individually rather than assuming a single universal Linux default terminal setting.
 
 ## Instrument desktop and monitoring
 
@@ -114,7 +112,7 @@ and file hashes. No third-party stock or
 franchise artwork is downloaded. Originals are 1672×941, the builtin tool's
 returned resolution, and are aspect-cropped to each output. This set
 uses matching independent monitor backgrounds rather than a stretched panorama.
-Theme selection persists in the existing theme.json and updates both shell and Ghostty artwork when the corresponding desktop helpers are installed.
+Theme selection persists in the existing theme.json and updates the shell artwork and terminal palette when the corresponding desktop helpers are installed.
 
 Processes shows individual resident memory (RSS), explicit MiB/GiB units and a
 percentage of physical RAM, with name/PID search, sorting and a scrolling list.

@@ -53,8 +53,8 @@ Scope {
 
     function editConfig(target, title) {
         Quickshell.execDetached([
-            "ghostty", "--gtk-single-instance=false", "--wait-after-command=true", "--class=com.quattro.setup",
-            "--title=Setup · " + title, "-e",
+            "foot", "--hold", "--app-id=com.quattro.setup",
+            "--title=Setup · " + title,
             root.menuCommand, "edit", target
         ])
         root.close()
@@ -62,8 +62,8 @@ Scope {
 
     function installPackage(packageId, title) {
         Quickshell.execDetached([
-            "ghostty", "--gtk-single-instance=false", "--wait-after-command=true", "--class=com.quattro.install",
-            "--title=Install · " + title, "-e",
+            "foot", "--hold", "--app-id=com.quattro.install",
+            "--title=Install · " + title,
             root.menuCommand, "install", packageId
         ])
         root.close()

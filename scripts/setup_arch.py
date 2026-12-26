@@ -19,7 +19,7 @@ FEATURES = {"desktop", "intelligence", "applications", "native"}
 DEFAULT_FEATURES = "desktop,intelligence"
 # Official repositories only; no AUR helper, GPU choice or host-specific driver.
 DESKTOP_PACKAGES = (
-    "hyprland", "quickshell", "ghostty", "nautilus", "hyprlock", "hyprpicker",
+    "hyprland", "quickshell", "foot", "nautilus", "hyprlock", "hyprpicker",
     "xdg-desktop-portal-hyprland", "xdg-desktop-portal-gtk", "polkit-kde-agent",
     "qt6-declarative", "qt6-svg", "qt6-5compat", "qt6-multimedia", "networkmanager",
     "bluez", "bluez-utils", "python-gobject", "pipewire", "pipewire-pulse",
@@ -105,7 +105,7 @@ def lua_version() -> None:
 
 
 def desktop(files: Files, config: Path, binaries: Path) -> None:
-    for directory in ("hypr", "ghostty", "quickshell"):
+    for directory in ("hypr", "foot", "quickshell"):
         for source in sorted((ROOT / "src" / directory).rglob("*")):
             if not source.is_file() or "__pycache__" in source.parts or source.suffix == ".pyc":
                 continue
