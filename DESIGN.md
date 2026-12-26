@@ -320,3 +320,36 @@ native input region. Placement stays within the source monitor, offset from the
 pointer and outside the complete target. Focus reveal and Escape dismissal keep
 the source keyboard accessible. A hint that cannot fit safely stays hidden;
 full details remain in the source panel.
+
+### Intelligence workspace
+
+The AI surface retains the Instrument Sheet system as a continuous, ruled
+760 px maximum side sheet on the focused monitor. One `Intelligence` title
+precedes Knowledge / Usage limits / Status navigation. Header, navigation and
+shortcut footer stay outside the vertically scrollable task content. At widths
+below 580 px, project/mode controls and account summaries stack.
+
+Knowledge uses the shared DesktopCombo, DesktopField and DesktopButton; search
+is a 44 px primary action. Evidence, cited Context and Memory share selectable
+plain-text result bodies with source paths, line ranges, provenance, commit
+and verification/reference metadata where reported. Completed evidence/context
+results use search-specific semantic availability; idle state reports runtime
+availability. Query changes invalidate old evidence centrally, including IPC.
+
+Usage limits is a separately ruled ledger for canonical omp Codex Account 1
+and numbered Accounts 2/3. Each real window shows its duration, remaining
+percentage, sharp six-pixel track, reset countdown and update age. Live / Saved /
+Unavailable is always text. Exhaustion uses attention ink; ordinary quotas use
+strong text. There are no account-selection controls. The bar remains Account 1.
+
+Status reports real storage health and registered-source counts without agent
+execution or maintenance controls. The core's current lexical-only state is
+explicit, not presented as active hybrid RAG. Empty/error/loading content uses
+ordinary body text and preserves the working sheet.
+
+Native verification covered 760×1016 on 1920×1080 outputs and the focused,
+scrollable Knowledge surface on a temporary 500×600 output. The temporary
+output was removed. A fresh read-only finish reviewer returned **ship** for the
+inspected five desktop captures plus compact Knowledge; compact Usage/Status,
+all themes and exhaustive accessibility were not certified. No web detector
+was run for native QML, and no new raster assets ship with this surface.
