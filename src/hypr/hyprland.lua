@@ -71,7 +71,7 @@ hl.monitor({ output = "", mode = "preferred", position = "auto", scale = 1 })
 ---------------------
 
 -- Set programs that you use
-local terminal    = "ghostty"
+local terminal    = "foot herdr"
 
 
 -------------------
@@ -96,7 +96,7 @@ end)
 
 -- See https://wiki.hypr.land/Configuring/Advanced-and-Cool/Environment-variables/
 
-hl.env("TERMINAL", "ghostty")
+hl.env("TERMINAL", "foot")
 hl.env("PATH", os.getenv("HOME") .. "/.local/bin:" .. (os.getenv("PATH") or "/usr/bin:/bin"))
 hl.env("XCURSOR_SIZE", "24")
 hl.env("HYPRCURSOR_SIZE", "24")

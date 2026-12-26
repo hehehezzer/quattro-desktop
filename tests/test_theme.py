@@ -89,6 +89,15 @@ class ThemeTests(unittest.TestCase):
         self.assertIn("regular0=0d1711", content)
         self.assertIn("bright7=d9e5dc", content)
 
+    def test_herdr_reload_signals_clients_with_sigwinch_only(self):
+        result = mock.Mock(stdout="111\n222\nbad\n")
+        with mock.patch.object(theme.subprocess, "run", return_value=result) as run, \
+                mock.patch.object(theme.os, "kill") as kill:
+            theme.reload_herdr()
+        self.assertEqual(run.call_args.args[0], ["pgrep", "-x", "herdr"])
+        self.assertEqual([call.args for call in kill.call_args_list],
+                         [(111, theme.signal.SIGWINCH), (222, theme.signal.SIGWINCH)])
+
     def test_foot_reload_signals_only_foot_processes(self):
         with mock.patch.object(theme.subprocess, "run") as run:
             theme.reload_foot()

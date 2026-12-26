@@ -203,7 +203,7 @@ The dotted display face gives Monitoring its identity while monospaced text keep
 - **Monitoring body:** readings, ledger labels, actions, and tabs use monitoring-body. Individual metric emphasis may be larger where the source establishes it.
 - **Body / label / micro:** shared controls use body, full-width panel actions use label, and compact annotations use micro. This is a functional hierarchy rather than a mathematical scale.
 - **Icons:** small, medium, and large roles remain independent of ordinary text. Existing glyphs use an optical correction of (-0.5 px) vertically.
-- **Terminal:** Ghostty uses the terminal token in points. Do not confuse its (12 pt) setting with QML pixel-size roles.
+- **Terminal:** Foot uses the terminal token in points. Do not confuse its (12 pt) setting with QML pixel-size roles.
 
 **The Separate Faces Rule.** Use the bundled Doto face for the monitoring display title, JetBrainsMono Nerd Font for operational text, and the separate iconFontFamily role for existing installed glyph assets.
 
@@ -282,9 +282,8 @@ The service exposes Loading, Live, Paused, Stale, and Unavailable. It collects o
 
 ### Desktop artwork and individual process memory
 
-The terminal retains JetBrainsMono Nerd Font at 12 points. Ghostty uses 24/20-point
-balanced padding and the current material wallpaper at 24% opacity over an opaque
-palette background. The optional Ghostty-only Bash startup prompt uses builtins;
+The terminal retains JetBrainsMono Nerd Font at 12 points. Foot uses 24x20 centered
+padding over an opaque palette background, hosting Herdr. The optional Herdr-only Bash startup prompt uses builtins;
 existing shells keep their current live prompt. No application font changes.
 
 All eight theme wallpapers are original builtin image generation outputs at
