@@ -87,3 +87,35 @@ Do align baselines, use tabular data, reserve accent for current state, and keep
 - [x] Normalize the primary panels to shared tokens and material
 - [x] Validate loading/empty/error/disabled/focus states
 - [x] Validate QML, Python, tests, runtime, keyboard, responsive collapse rules, and visual output
+
+## AI panel — Intelligence workspace
+
+Mode: Operate. This local surface inherits the current Instrument Sheet world
+and theme tokens; it does not replace the desktop identity. The user works beside
+active applications, so the panel remains an opaque focused-monitor side sheet.
+
+- One title, `Intelligence`, followed by Knowledge / Usage limits / Status tabs.
+- Knowledge is a project-scoped search workspace: registered project selector,
+  Evidence / Context / Memory modes, query field and labelled Search action.
+  Results show readable evidence, provenance and verification, never agent tasks.
+- The first viewport includes compact usage summaries for all three omp Codex
+  accounts. Usage limits expands them into separately ruled account ledgers with
+  real window durations, percentage remaining, reset countdown and update age.
+- Account 1 uses the existing canonical native provider. Accounts 2 and 3 use
+  their numbered omp providers. No login, logout, switch or credential controls.
+- Status reports actual storage health, indexed files/documents, memory counts
+  and semantic availability. Hybrid is shown only when the core reports it;
+  lexical fallback remains explicit. No automatic indexing or core installation.
+- Width is capped at 760 px and clamped to the focused screen; short surfaces
+  scroll vertically. Header, tabs and footer remain stable. At compact widths,
+  account summaries and search controls stack rather than shrinking text.
+- Shared DesktopButton / DesktopCombo / DesktopField provide native keyboard
+  focus, pressed/disabled states and accessibility. Escape closes, F5 refreshes,
+  Ctrl+K focuses search. Operational text uses theme body/meta/title roles;
+  no tiny inherited 7–8 px labels, nested cards, or decorative animation.
+- Loading preserves content; stale quota retains its last-good window and names
+  its age. Missing accounts show Unavailable with an omp /login recovery hint.
+  Search failures are distinct from an empty result and never show old-query
+  results as current. Project/mode changes invalidate previous evidence.
+
+Visual blueprint: `ai-panel.html` (illustrative data, not a runtime screenshot).
