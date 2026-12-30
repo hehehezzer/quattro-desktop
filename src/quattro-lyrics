@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import difflib
 import hashlib
 import json
+import math
 import os
 import re
 import tempfile
@@ -16,23 +18,62 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Callable
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 PROVIDER = "LRCLIB"
+PLAIN_PROVIDER = "lyrics.ovh"
 BASE_URL = "https://lrclib.net"
-USER_AGENT = "QuattroDesktop/1.0 (https://github.com/hehehezzer/quattro-desktop)"
+PLAIN_BASE_URL = "https://api.lyrics.ovh/v1"
+ALLOWED_HOSTS = ("lrclib.net", "api.lyrics.ovh")
+USER_AGENT = "QuattroDesktop/1.1 (https://github.com/hehehezzer/quattro-desktop)"
 MAX_RESPONSE_BYTES = 2 * 1024 * 1024
-REQUEST_TIMEOUT = 8
+REQUEST_TIMEOUT = 5
+PLAIN_REQUEST_TIMEOUT = 7.0
+MAX_LOOKUP_SECONDS = 15.0
 POSITIVE_TTL = 30 * 24 * 60 * 60
-NEGATIVE_TTL = 6 * 60 * 60
+NEGATIVE_TTL = 30 * 60
 MAX_CACHE_ENTRIES = 256
 MAX_METADATA_CHARS = 300
 MAX_PLAIN_CHARS = 256 * 1024
 MAX_SYNCED_LINES = 2000
+MAX_TRANSIENT_ATTEMPTS = 2
+RETRY_BACKOFF_SECONDS = (0.35,)
+DURATION_TOLERANCE_STRICT = 2.1
+DURATION_TOLERANCE_FALLBACK = 3.6
+MAX_FALLBACK_DURATION_DIFF = 5.0
+MAX_QUERY_VARIANTS = 8
 LRC_TIMESTAMP = re.compile(r"\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]")
 LRC_METADATA = re.compile(r"^\[[A-Za-z][^]]*:")
+LRC_OFFSET = re.compile(r"^\s*\[offset:\s*([+-]?\d+)\s*\]\s*$", re.IGNORECASE)
 SPACE = re.compile(r"\s+")
 PUNCTUATION = re.compile(r"[^\w]+", re.UNICODE)
-ARTIST_SEPARATOR = re.compile(r"\s*(?:,|&|\band\b|\bfeat(?:uring)?\.?\b|\bft\.?\b|\bx\b)\s*", re.IGNORECASE)
+ARTIST_SEPARATOR = re.compile(
+    r"\s*(?:,|;|/|&|×|\+|\band\b|\bfeat(?:uring)?\.?\b|\bft\.?\b|\bx\b)\s*",
+    re.IGNORECASE,
+)
+COLLAB_CREDIT = re.compile(r"\b(?:feat(?:uring)?\.?|ft\.?|x)\b|[&;×+]", re.IGNORECASE)
+BRACKET_SEGMENT = re.compile(r"[\(\[]([^\)\]]*)[\)\]]")
+FEATURE_SEGMENT = re.compile(r"^\s*(?:feat\.?|ft\.?|featuring|with)\b", re.IGNORECASE)
+DASH_SUFFIX = re.compile(r"\s+[-\u2013\u2014]\s+(.+)$")
+VERSION_WORDS = re.compile(
+    r"\b(?:remaster(?:ed)?|live|acoustic|remix|mix|edit|version|mono|stereo|demo|"
+    r"instrumental|karaoke|extended|radio|single|deluxe|bonus|soundtrack|cover|"
+    r"sped\s*up|slowed|nightcore|explicit|clean|from)\b",
+    re.IGNORECASE,
+)
+DISTINCT_VERSION_PATTERNS = {
+    "live": re.compile(r"\blive\b", re.IGNORECASE),
+    "acoustic": re.compile(r"\bacoustic\b", re.IGNORECASE),
+    "remix": re.compile(r"\bremix\b", re.IGNORECASE),
+    "edit": re.compile(r"\b(?:radio\s+)?edit\b", re.IGNORECASE),
+    "instrumental": re.compile(r"\binstrumental\b", re.IGNORECASE),
+    "demo": re.compile(r"\bdemo\b", re.IGNORECASE),
+    "cover": re.compile(r"\bcover\b", re.IGNORECASE),
+    "extended": re.compile(r"\bextended\b", re.IGNORECASE),
+    "slowed": re.compile(r"\bslowed\b", re.IGNORECASE),
+    "sped_up": re.compile(r"\bsped[\s-]*up\b", re.IGNORECASE),
+    "nightcore": re.compile(r"\bnightcore\b", re.IGNORECASE),
+    "karaoke": re.compile(r"\bkaraoke\b", re.IGNORECASE),
+}
 
 
 def cache_root() -> Path:
@@ -55,6 +96,126 @@ def normalized_artists(value: object) -> tuple[str, ...]:
     return tuple(artists)
 
 
+def title_variants(title: str) -> list[str]:
+    original = SPACE.sub(" ", str(title or "").strip())
+    variants: list[str] = []
+    seen: set[str] = set()
+
+    def add(value: str) -> None:
+        cleaned = SPACE.sub(" ", value).strip(" -\u2013\u2014")
+        key = normalized_text(cleaned)
+        if cleaned and key and key not in seen:
+            seen.add(key)
+            variants.append(cleaned)
+
+    def strip_dash(value: str) -> str:
+        match = DASH_SUFFIX.search(value)
+        if match and (VERSION_WORDS.search(match.group(1)) or FEATURE_SEGMENT.match(match.group(1))):
+            return value[: match.start()].strip()
+        return value
+
+    def strip_brackets(value: str, drop_features: bool, drop_versions: bool) -> str:
+        def replace(match: re.Match[str]) -> str:
+            inner = match.group(1)
+            if drop_features and FEATURE_SEGMENT.match(inner):
+                return ""
+            if drop_versions and VERSION_WORDS.search(inner):
+                return ""
+            return match.group(0)
+
+        return BRACKET_SEGMENT.sub(replace, value).strip()
+
+    add(original)
+    add(strip_dash(strip_brackets(original, True, True)))
+    add(strip_dash(strip_brackets(original, True, False)))
+    add(strip_dash(strip_brackets(original, False, True)))
+    return variants[:MAX_QUERY_VARIANTS]
+
+
+def artist_variants(artist: str) -> list[str]:
+    raw = SPACE.sub(" ", str(artist or "").strip())
+    variants: list[str] = []
+    seen: set[str] = set()
+
+    def add(value: str) -> None:
+        cleaned = value.strip()
+        key = normalized_text(cleaned)
+        if cleaned and key and key not in seen:
+            seen.add(key)
+            variants.append(cleaned)
+
+    add(raw)
+    if COLLAB_CREDIT.search(raw):
+        parts = [part.strip() for part in ARTIST_SEPARATOR.split(raw) if part.strip()]
+        if parts:
+            add(parts[0])
+    return variants[:3]
+
+
+def query_variants(title: str, artist: str) -> list[tuple[str, str]]:
+    pairs: list[tuple[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    titles = title_variants(title)
+    artists = artist_variants(artist)
+
+    def push(title_value: str, artist_value: str) -> None:
+        key = (title_value.casefold(), artist_value.casefold())
+        if key not in seen:
+            seen.add(key)
+            pairs.append((title_value, artist_value))
+
+    for title_value in titles:
+        for artist_value in artists:
+            push(title_value, artist_value)
+    return pairs[:MAX_QUERY_VARIANTS]
+
+
+def plain_queries(title: str, artist: str) -> list[tuple[str, str]]:
+    titles = title_variants(title)
+    artists = artist_variants(artist)
+    ordered: list[tuple[str, str]] = []
+    saw: set[tuple[str, str]] = set()
+
+    def push(artist_value: str, title_value: str) -> None:
+        key = (normalized_text(artist_value), normalized_text(title_value))
+        if key not in saw:
+            saw.add(key)
+            ordered.append((artist_value, title_value))
+
+    if titles and artists:
+        push(artists[0], titles[0])
+        canonical_title = min(titles, key=lambda value: len(normalized_text(value)))
+        canonical_artist = artists[1] if len(artists) > 1 else artists[0]
+        push(canonical_artist, canonical_title)
+    return ordered[:2]
+
+
+def version_tags(value: object) -> set[str]:
+    text = unicodedata.normalize("NFKC", str(value or ""))
+    return {name for name, pattern in DISTINCT_VERSION_PATTERNS.items() if pattern.search(text)}
+
+
+def version_compatible(wanted_title: str, record_title: str) -> bool:
+    wanted = version_tags(wanted_title)
+    found = version_tags(record_title)
+    return all((tag in wanted) == (tag in found) for tag in DISTINCT_VERSION_PATTERNS)
+
+
+def artist_compatible(wanted_artist: str, record_artist: object) -> bool:
+    wanted = set(normalized_artists(wanted_artist))
+    found = set(normalized_artists(record_artist))
+    if not wanted or not found:
+        return False
+    if wanted == found:
+        return True
+    intersection = wanted & found
+    if not intersection:
+        return False
+    if wanted <= found or found <= wanted:
+        return True
+    return len(intersection) / min(len(wanted), len(found)) >= 0.75
+
+
 def track_identity(title: str, artist: str, duration: float | None) -> str:
     payload = {"artist": normalized_artists(artist), "duration": round(duration or 0),
                "title": normalized_text(title), "version": SCHEMA_VERSION}
@@ -63,10 +224,20 @@ def track_identity(title: str, artist: str, duration: float | None) -> str:
 
 
 def active_line_index(lines: list[dict[str, Any]], position_ms: int) -> int:
+    try:
+        position = float(position_ms)
+    except (TypeError, ValueError):
+        return -1
+    if not math.isfinite(position) or position < 0:
+        return -1
     low, high, result = 0, len(lines) - 1, -1
     while low <= high:
         middle = (low + high) // 2
-        if int(lines[middle].get("timestampMs", 0)) <= position_ms:
+        try:
+            timestamp = float(lines[middle].get("timestampMs", 0))
+        except (TypeError, ValueError):
+            return -1
+        if timestamp <= position:
             result = middle
             low = middle + 1
         else:
@@ -77,8 +248,18 @@ def active_line_index(lines: list[dict[str, Any]], position_ms: int) -> int:
 def parse_lrc(value: object) -> list[dict[str, Any]]:
     if not isinstance(value, str):
         return []
+    raw_lines = value.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    offset_ms = 0
+    for raw_line in raw_lines:
+        offset_match = LRC_OFFSET.match(raw_line)
+        if offset_match:
+            try:
+                offset_ms = int(offset_match.group(1))
+            except ValueError:
+                offset_ms = 0
+            break
     parsed: list[dict[str, Any]] = []
-    for raw_line in value.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+    for raw_line in raw_lines:
         if LRC_METADATA.match(raw_line):
             continue
         matches = list(LRC_TIMESTAMP.finditer(raw_line))
@@ -90,6 +271,7 @@ def parse_lrc(value: object) -> list[dict[str, Any]]:
         for match in matches:
             fraction = (match.group(3) or "0")[:3].ljust(3, "0")
             timestamp = (int(match.group(1)) * 60 + int(match.group(2))) * 1000 + int(fraction)
+            timestamp = max(0, timestamp - offset_ms)
             if len(parsed) >= MAX_SYNCED_LINES:
                 break
             parsed.append({"timestampMs": timestamp, "text": text[:2000]})
@@ -101,7 +283,19 @@ def parse_lrc(value: object) -> list[dict[str, Any]]:
     return deduplicated
 
 
-def record_matches(record: object, title: str, artist: str, duration: float | None) -> bool:
+def _valid_duration(value: object) -> float | None:
+    try:
+        duration = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(duration) or not 1 <= duration <= 3600:
+        return None
+    return duration
+
+
+def record_matches(record: object, title: str, artist: str, duration: float | None,
+                   tolerance: float = DURATION_TOLERANCE_STRICT) -> bool:
+    """Strict exact-title/artist-set match used for the fast path and regression contract."""
     if not isinstance(record, dict):
         return False
     if normalized_text(record.get("trackName") or record.get("name")) != normalized_text(title):
@@ -115,19 +309,56 @@ def record_matches(record: object, title: str, artist: str, duration: float | No
             provider_duration = float(record["duration"])
         except (KeyError, TypeError, ValueError):
             return False
-        if abs(provider_duration - duration) > 2.1:
+        if abs(provider_duration - duration) > tolerance:
             return False
     return True
 
 
-def record_rank(record: dict[str, Any], album: str, duration: float | None) -> tuple[int, int, float]:
+def record_compatible(record: object, title: str, artist: str, duration: float | None) -> bool:
+    """Relaxed candidate matcher for normalized search, still rejecting wrong versions/artists/durations."""
+    if not isinstance(record, dict):
+        return False
+    record_title = record.get("trackName") or record.get("name") or ""
+    if not isinstance(record_title, str) or not record_title.strip():
+        return False
+    if not version_compatible(title, record_title):
+        return False
+    if not artist_compatible(artist, record.get("artistName")):
+        return False
+    wanted_norms = {normalized_text(value) for value in title_variants(title)}
+    record_norms = {normalized_text(value) for value in title_variants(record_title)}
+    if wanted_norms and record_norms and not (wanted_norms & record_norms):
+        wanted_norm = normalized_text(title)
+        record_norm = normalized_text(record_title)
+        if not wanted_norm or not record_norm:
+            return False
+        if difflib.SequenceMatcher(None, wanted_norm, record_norm).ratio() < 0.92:
+            return False
+    if duration and 1 <= duration <= 3600:
+        raw_provider_duration = record.get("duration")
+        if raw_provider_duration is None:
+            return True
+        try:
+            provider_duration = float(raw_provider_duration)
+        except (TypeError, ValueError):
+            return False
+        if not math.isfinite(provider_duration) or provider_duration <= 0:
+            return True
+        limit = min(MAX_FALLBACK_DURATION_DIFF, max(DURATION_TOLERANCE_FALLBACK, duration * 0.02))
+        if abs(provider_duration - duration) > limit:
+            return False
+    return True
+
+
+def record_rank(record: dict[str, Any], album: str, duration: float | None,
+                strict: bool = False) -> tuple[int, int, int, float]:
     album_match = int(bool(album) and normalized_text(record.get("albumName")) == normalized_text(album))
     synced = int(bool(parse_lrc(record.get("syncedLyrics"))))
     try:
         difference = abs(float(record.get("duration", 0)) - float(duration or 0))
     except (TypeError, ValueError):
         difference = 9999.0
-    return (album_match, synced, -difference)
+    return (synced, int(strict), album_match, -difference)
 
 
 def select_record(records: object, title: str, artist: str, album: str, duration: float | None) -> dict[str, Any] | None:
@@ -135,11 +366,17 @@ def select_record(records: object, title: str, artist: str, album: str, duration
         records = [records]
     if not isinstance(records, list):
         return None
-    matches = [record for record in records if record_matches(record, title, artist, duration)]
-    if not matches:
+    candidates: list[tuple[dict[str, Any], bool]] = []
+    for record in records:
+        if not isinstance(record, dict):
+            continue
+        strict = record_matches(record, title, artist, duration)
+        if strict or record_compatible(record, title, artist, duration):
+            candidates.append((record, strict))
+    if not candidates:
         return None
-    matches.sort(key=lambda record: record_rank(record, album, duration), reverse=True)
-    return matches[0]
+    candidates.sort(key=lambda item: record_rank(item[0], album, duration, item[1]), reverse=True)
+    return candidates[0][0]
 
 
 def normalize_record(record: dict[str, Any], key: str) -> dict[str, Any]:
@@ -167,18 +404,31 @@ def normalize_record(record: dict[str, Any], key: str) -> dict[str, Any]:
     }
 
 
+def plain_result(text: str, key: str, title: str, artist: str, album: str, duration: float | None) -> dict[str, Any]:
+    return {
+        "schemaVersion": SCHEMA_VERSION, "state": "plain", "trackKey": key,
+        "synced": False, "instrumental": False, "lines": [],
+        "plainText": text[:MAX_PLAIN_CHARS], "source": PLAIN_PROVIDER,
+        "matchedTrack": {"title": title, "artist": artist, "album": album, "duration": duration},
+    }
+
+
 def unavailable(key: str, *, cached: bool = False) -> dict[str, Any]:
     return {"schemaVersion": SCHEMA_VERSION, "state": "unavailable", "trackKey": key,
             "synced": False, "instrumental": False, "lines": [], "plainText": None,
             "source": PROVIDER, "cached": cached}
 
 
-def error_result(key: str, message: str, *, retry_after: int | None = None) -> dict[str, Any]:
+def error_result(key: str, message: str, *, retry_after: int | None = None,
+                 retryable: bool = False) -> dict[str, Any]:
     result = {"schemaVersion": SCHEMA_VERSION, "state": "error", "trackKey": key,
               "synced": False, "instrumental": False, "lines": [], "plainText": None,
               "source": PROVIDER, "message": message}
     if retry_after is not None:
         result["retryAfter"] = retry_after
+        retryable = True
+    if retryable:
+        result["retryable"] = True
     return result
 
 
@@ -228,10 +478,14 @@ def read_cache(key: str, root: Path, now: float) -> dict[str, Any] | None:
     except (KeyError, TypeError, ValueError, OSError):
         return None
     result = payload.get("result")
-    return {**result, "cached": True} if isinstance(result, dict) else None
+    if not isinstance(result, dict) or result.get("state") == "error":
+        return None
+    return {**result, "cached": True}
 
 
 def write_cache(key: str, result: dict[str, Any], root: Path, now: float) -> None:
+    if result.get("state") == "error":
+        return
     ttl = NEGATIVE_TTL if result.get("state") == "unavailable" else POSITIVE_TTL
     atomic_json(cache_path(key, root), {"schemaVersion": SCHEMA_VERSION, "trackKey": key,
                 "fetchedAt": int(now), "expiresAt": int(now + ttl),
@@ -244,17 +498,20 @@ def write_cache(key: str, result: dict[str, Any], root: Path, now: float) -> Non
 
 def throttle_remaining(root: Path, now: float) -> int:
     payload = read_json(root / "rate-limit.json")
+    if not payload or payload.get("schemaVersion") != SCHEMA_VERSION:
+        return 0
     try:
-        return max(0, int(float(payload["until"]) - now)) if payload else 0
+        return max(0, int(float(payload["until"]) - now))
     except (KeyError, TypeError, ValueError):
         return 0
 
 
-def fetch_json(url: str, opener: Callable[..., Any] = urllib.request.urlopen) -> object:
+def fetch_json(url: str, opener: Callable[..., Any] = urllib.request.urlopen,
+               timeout: float = REQUEST_TIMEOUT) -> object:
     request = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": USER_AGENT})
-    with opener(request, timeout=REQUEST_TIMEOUT) as response:
+    with opener(request, timeout=timeout) as response:
         final = urllib.parse.urlsplit(response.geturl())
-        if final.scheme != "https" or final.netloc != "lrclib.net":
+        if final.scheme != "https" or final.netloc not in ALLOWED_HOSTS:
             raise ValueError("Unexpected provider redirect")
         if "application/json" not in response.headers.get("Content-Type", "").lower():
             raise ValueError("Unexpected provider response")
@@ -282,11 +539,156 @@ def provider_lookup(title: str, artist: str, album: str, duration: float | None,
     return fetcher(f"{BASE_URL}/api/search?{urllib.parse.urlencode(search)}")
 
 
+def bounded_fetch(fetcher: Callable[[str], object], url: str, deadline: float | None,
+                  timeout: float = REQUEST_TIMEOUT) -> object:
+    if deadline is not None:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0.05:
+            raise TimeoutError("lyrics lookup deadline exceeded")
+        if fetcher is fetch_json:
+            return fetch_json(url, timeout=min(timeout, remaining))
+    return fetcher(url)
+
+
+def lrclib_lookup_all(title: str, artist: str, album: str, duration: float | None,
+                      fetcher: Callable[[str], object] = fetch_json,
+                      deadline: float | None = None) -> list[dict[str, Any]]:
+    records: list[dict[str, Any]] = []
+    if deadline is not None and time.monotonic() > deadline:
+        raise TimeoutError("lyrics lookup deadline exceeded")
+    parameters: dict[str, str] = {"track_name": title, "artist_name": artist}
+    if album:
+        parameters["album_name"] = album
+    if duration and 1 <= duration <= 3600:
+        parameters["duration"] = str(round(duration))
+    try:
+        record = bounded_fetch(fetcher, f"{BASE_URL}/api/get?{urllib.parse.urlencode(parameters)}", deadline)
+        if isinstance(record, dict) and record:
+            records.append(record)
+    except urllib.error.HTTPError as error:
+        try:
+            if error.code != 404:
+                raise
+        finally:
+            error.close()
+    selected = select_record(records, title, artist, album, duration)
+    if selected and parse_lrc(selected.get("syncedLyrics")):
+        return records
+    deadline_exceeded = False
+    for query_title, query_artist in query_variants(title, artist):
+        if deadline is not None and time.monotonic() > deadline:
+            deadline_exceeded = True
+            break
+        time.sleep(0.2)
+        search = {"track_name": query_title, "artist_name": query_artist}
+        try:
+            batch = bounded_fetch(fetcher, f"{BASE_URL}/api/search?{urllib.parse.urlencode(search)}", deadline)
+        except urllib.error.HTTPError as error:
+            try:
+                if error.code != 404:
+                    raise
+                continue
+            finally:
+                error.close()
+        if isinstance(batch, dict):
+            batch = [batch]
+        if isinstance(batch, list):
+            records.extend(item for item in batch if isinstance(item, dict))
+        selected = select_record(records, title, artist, album, duration)
+        if selected and parse_lrc(selected.get("syncedLyrics")):
+            break
+    if deadline_exceeded and not records:
+        raise TimeoutError("lyrics lookup deadline exceeded")
+    return records
+
+
+def lyrics_ovh_lookup(artist: str, title: str,
+                      fetcher: Callable[[str], object] = fetch_json,
+                      timeout: float = PLAIN_REQUEST_TIMEOUT) -> str | None:
+    url = (f"{PLAIN_BASE_URL}/{urllib.parse.quote(artist, safe='')}/"
+           f"{urllib.parse.quote(title, safe='')}")
+    try:
+        data = fetch_json(url, timeout=timeout) if fetcher is fetch_json else fetcher(url)
+    except urllib.error.HTTPError as error:
+        try:
+            if error.code == 404:
+                return None
+            raise
+        finally:
+            error.close()
+    if not isinstance(data, dict):
+        return None
+    raw = data.get("lyrics")
+    if not isinstance(raw, str):
+        return None
+    text = raw.replace("\r\n", "\n").replace("\r", "\n").strip()
+    if not text or "lyrics for this song have yet to be released" in text.casefold():
+        return None
+    return text[:MAX_PLAIN_CHARS]
+
+
+def collect_variant_records(provider: Callable[[str, str, str, float | None], object],
+                            title: str, artist: str, album: str, duration: float | None,
+                            deadline: float | None = None) -> list[dict[str, Any]]:
+    records: list[dict[str, Any]] = []
+    deadline_exceeded = False
+    for query_title, query_artist in query_variants(title, artist):
+        if deadline is not None and time.monotonic() > deadline:
+            deadline_exceeded = True
+            break
+        batch = provider(query_title, query_artist, album, duration)
+        if isinstance(batch, dict):
+            batch = [batch]
+        if isinstance(batch, list):
+            records.extend(item for item in batch if isinstance(item, dict))
+        selected = select_record(records, title, artist, album, duration)
+        if selected and parse_lrc(selected.get("syncedLyrics")):
+            break
+    if deadline_exceeded and not records:
+        raise TimeoutError("lyrics lookup deadline exceeded")
+    return records
+
+
+def _plain_fallback(title: str, artist: str, album: str, duration: float | None, key: str,
+                    plain_provider: Callable[[str, str], str | None] | None,
+                    fetcher: Callable[[str], object], deadline: float | None) -> tuple[dict[str, Any] | None, bool]:
+    transient = False
+    for query_artist, query_title in plain_queries(title, artist):
+        if deadline is not None:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0.5:
+                break
+            timeout = min(PLAIN_REQUEST_TIMEOUT, remaining)
+        else:
+            timeout = PLAIN_REQUEST_TIMEOUT
+        try:
+            if plain_provider is not None:
+                text = plain_provider(query_artist, query_title)
+            else:
+                text = lyrics_ovh_lookup(query_artist, query_title, fetcher=fetcher, timeout=timeout)
+        except urllib.error.HTTPError as error:
+            try:
+                if error.code in (400, 404):
+                    continue
+                transient = True
+            finally:
+                error.close()
+            continue
+        except (OSError, ValueError, urllib.error.URLError, TimeoutError):
+            transient = True
+            continue
+        if isinstance(text, str) and text.strip():
+            return plain_result(text.strip(), key, query_title, query_artist, album, duration), False
+    return None, transient
+
+
 def lookup(title: str, artist: str, album: str = "", duration: float | None = None, *,
            root: Path | None = None, now: float | None = None,
-           provider: Callable[[str, str, str, float | None], object] = provider_lookup) -> dict[str, Any]:
-    title, artist, album = title.strip(), artist.strip(), album.strip()
-    duration = duration if duration and 1 <= duration <= 3600 else None
+           provider: Callable[[str, str, str, float | None], object] | None = None,
+           plain_provider: Callable[[str, str], str | None] | None = None,
+           fetcher: Callable[[str], object] = fetch_json) -> dict[str, Any]:
+    title, artist, album = str(title or "").strip(), str(artist or "").strip(), str(album or "").strip()
+    duration = _valid_duration(duration)
     key = track_identity(title, artist, duration)
     if (not title or not artist or len(title) > MAX_METADATA_CHARS
             or len(artist) > MAX_METADATA_CHARS or len(album) > MAX_METADATA_CHARS):
@@ -297,30 +699,82 @@ def lookup(title: str, artist: str, album: str = "", duration: float | None = No
     if cached:
         return cached
     remaining = throttle_remaining(root, now)
+    deadline = time.monotonic() + MAX_LOOKUP_SECONDS
+    attempts = 0
+    records: list[dict[str, Any]] = []
+    transient_error = False
+    rate_limited_until: int | None = None
     if remaining:
-        return error_result(key, "Lyrics provider is temporarily unavailable", retry_after=remaining)
-    try:
-        records = provider(title, artist, album, duration)
-        record = select_record(records, title, artist, album, duration)
-        result = normalize_record(record, key) if record else unavailable(key)
-    except urllib.error.HTTPError as error:
+        rate_limited_until = remaining
+    else:
+        while True:
+            attempts += 1
+            try:
+                if provider is None:
+                    records = lrclib_lookup_all(title, artist, album, duration, fetcher=fetcher, deadline=deadline)
+                else:
+                    records = collect_variant_records(provider, title, artist, album, duration, deadline)
+                break
+            except urllib.error.HTTPError as error:
+                try:
+                    if error.code == 429:
+                        try:
+                            retry_after = min(3600, max(1, int(error.headers.get("Retry-After", "60"))))
+                        except (TypeError, ValueError, AttributeError):
+                            retry_after = 60
+                        try:
+                            atomic_json(root / "rate-limit.json", {"schemaVersion": SCHEMA_VERSION,
+                                                                   "until": int(now + retry_after)})
+                        except OSError:
+                            pass
+                        transient_error = True
+                        rate_limited_until = retry_after
+                        records = []
+                        break
+                    if error.code == 404:
+                        records = []
+                        break
+                    if error.code >= 500 or error.code in (408, 425):
+                        if attempts < MAX_TRANSIENT_ATTEMPTS and time.monotonic() < deadline:
+                            time.sleep(RETRY_BACKOFF_SECONDS[min(attempts - 1, len(RETRY_BACKOFF_SECONDS) - 1)])
+                            continue
+                        transient_error = True
+                        records = []
+                        break
+                    return error_result(key, "Lyrics provider is unavailable")
+                finally:
+                    error.close()
+            except (OSError, ValueError, urllib.error.URLError, TimeoutError):
+                if attempts < MAX_TRANSIENT_ATTEMPTS and time.monotonic() < deadline:
+                    time.sleep(RETRY_BACKOFF_SECONDS[min(attempts - 1, len(RETRY_BACKOFF_SECONDS) - 1)])
+                    continue
+                transient_error = True
+                records = []
+                break
+    record = select_record(records, title, artist, album, duration) if records else None
+    if record:
+        result = normalize_record(record, key)
         try:
-            if error.code == 429:
-                try:
-                    retry_after = min(3600, max(1, int(error.headers.get("Retry-After", "60"))))
-                except (TypeError, ValueError):
-                    retry_after = 60
-                try:
-                    atomic_json(root / "rate-limit.json", {"schemaVersion": SCHEMA_VERSION,
-                                                           "until": int(now + retry_after)})
-                except OSError:
-                    pass
-                return error_result(key, "Lyrics provider is temporarily unavailable", retry_after=retry_after)
-            return error_result(key, "Lyrics provider is unavailable")
-        finally:
-            error.close()
-    except (OSError, ValueError, urllib.error.URLError):
-        return error_result(key, "Lyrics provider is unavailable")
+            write_cache(key, result, root, now)
+        except OSError:
+            pass
+        return {**result, "cached": False, "fetchedAt": int(now)}
+    plain: dict[str, Any] | None = None
+    plain_transient = False
+    if provider is None or plain_provider is not None:
+        plain, plain_transient = _plain_fallback(title, artist, album, duration, key,
+                                                 plain_provider, fetcher, deadline)
+    if plain:
+        try:
+            write_cache(key, plain, root, now)
+        except OSError:
+            pass
+        return {**plain, "cached": False, "fetchedAt": int(now)}
+    if rate_limited_until is not None:
+        return error_result(key, "Lyrics provider is temporarily unavailable", retry_after=rate_limited_until)
+    if transient_error or plain_transient:
+        return error_result(key, "Lyrics provider is temporarily unavailable", retryable=True)
+    result = unavailable(key)
     try:
         write_cache(key, result, root, now)
     except OSError:
@@ -336,9 +790,12 @@ def main(argv: list[str] | None = None) -> int:
     command.add_argument("--artist", required=True)
     command.add_argument("--album", default="")
     command.add_argument("--duration", type=float)
+    command.add_argument("--request-id", default="")
     args = parser.parse_args(argv)
-    print(json.dumps(lookup(args.title, args.artist, args.album, args.duration),
-                     ensure_ascii=False, separators=(",", ":")))
+    result = lookup(args.title, args.artist, args.album, args.duration)
+    if args.request_id:
+        result["requestId"] = args.request_id
+    print(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
     return 0
 
 

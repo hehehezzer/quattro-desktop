@@ -49,10 +49,17 @@ QtObject {
         return list.length ? list[0] : null;
     }
     property real position: 0
-    function updatePosition() {
-        position = player && player.positionSupported ? Math.max(0, player.position) : 0;
+    function updatePosition(resetClock) {
+        if (player && player.positionSupported) {
+            const raw = Number(player.position);
+            position = Number.isFinite(raw) && raw > 0 ? raw : 0;
+        } else {
+            position = 0;
+        }
+        if (resetClock && progressTimer.running)
+            progressTimer.restart();
     }
-    onPlayerChanged: updatePosition()
+    onPlayerChanged: updatePosition(true)
     property Instantiator watchers: Instantiator {
         model: Mpris.players
         delegate: QtObject {
@@ -60,19 +67,22 @@ QtObject {
             property Connections connection: Connections {
                 target: modelData
                 function onIsPlayingChanged() {
-                    root.updatePosition();
+                    root.updatePosition(true);
                 }
                 function onPostTrackChanged() {
-                    root.updatePosition();
+                    root.updatePosition(true);
+                }
+                function onTrackChanged() {
+                    root.updatePosition(true);
                 }
                 function onPositionChanged() {
-                    root.updatePosition();
+                    root.updatePosition(false);
                 }
                 function onPositionSupportedChanged() {
-                    root.updatePosition();
+                    root.updatePosition(true);
                 }
                 function onRateChanged() {
-                    root.updatePosition();
+                    root.updatePosition(true);
                 }
             }
         }
