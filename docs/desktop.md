@@ -44,8 +44,7 @@ The bar and Intelligence panel consume one shared `NativeUsage` singleton.
 `quattro_native_usage.py`, installed in `~/.local/bin`, collects supported native
 `omp usage --json --redact --no-extensions` reports, loading only the explicit
 `~/.omp/agent/extensions/codex-accounts.ts` extension when present.
-Account 1 remains the canonical `openai-codex` provider; Account 2 and Account 3
-use `openai-codex2` and `openai-codex3`. Usage is read-only: the Intelligence
+Only Account 1 is displayed, using the canonical `openai-codex` provider. Usage is read-only: the Intelligence
 panel does not expose login, credential selection or account-switching controls.
 
 Collection runs every two minutes with a 35-second timeout and no overlapping
@@ -53,12 +52,14 @@ worker. Opening Intelligence or choosing **Refresh** uses the same singleton;
 per-monitor bars retain the canonical Account 1 readout. Only account-wide
 primary/secondary windows, plan and refresh metadata reach QML. Native
 millisecond reset timestamps are converted to seconds. An absent five-hour
-window is omitted, never invented as zero usage. Multiple reports for one
-provider are ambiguous; a failure for one account does not erase another's quota.
+window is omitted, never invented as zero usage. When several active logins remain for the canonical provider, the helper reads
+only login ordering metadata (read-only) from `~/.omp/agent/agent.db` and displays
+the most recently authorized login. It does not modify credentials. If that login
+cannot be identified, multiple reports remain ambiguous and no quota is selected.
 
 Private, atomically replaced files under `~/.local/state/quattro/agents/usage/`
-preserve independent last-known-good limits: `native-omp.json` (Account 1),
-`native-openai-codex2.json` and `native-openai-codex3.json`. Failed refreshes,
+preserve last-known-good limits in `native-omp.json` (Account 1). Saved limits
+fetched before a newer login are not displayed. Failed refreshes,
 snapshots older than fifteen minutes and passed reset times display **Saved**,
 not **Live**. Missing limits display **Unavailable**. Messages are fixed recovery
 categories; raw provider output, credentials and account identifiers are not

@@ -34,6 +34,9 @@ QtObject {
                     const value = JSON.parse(text)
                     if (value.schemaVersion !== 1)
                         throw new Error("Invalid usage snapshot")
+                    value.accounts = Array.isArray(value.accounts)
+                        ? value.accounts.filter(account => account && account.provider === "openai-codex")
+                        : []
                     root.snapshot = value
                 } catch (error) {
                     root.failed()

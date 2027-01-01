@@ -337,7 +337,7 @@ results use search-specific semantic availability; idle state reports runtime
 availability. Query changes invalidate old evidence centrally, including IPC.
 
 Usage limits is a separately ruled ledger for canonical omp Codex Account 1
-and numbered Accounts 2/3. Each real window shows its duration, remaining
+only. Each real window shows its duration, remaining
 percentage, sharp six-pixel track, reset countdown and update age. Live / Saved /
 Unavailable is always text. Exhaustion uses attention ink; ordinary quotas use
 strong text. There are no account-selection controls. The bar remains Account 1.

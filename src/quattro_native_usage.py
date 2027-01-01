@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import sqlite3
 import subprocess
 import tempfile
 import time
@@ -16,7 +17,7 @@ import time
 HOME = Path.home()
 CACHE = Path(os.environ.get("XDG_STATE_HOME", HOME / ".local/state")) / "quattro/agents/usage/native-omp.json"
 MAX_AGE_SECONDS = 900
-PROVIDERS = ("openai-codex", "openai-codex2", "openai-codex3")
+PROVIDERS = ("openai-codex",)
 
 
 def number(value):
@@ -78,6 +79,57 @@ def normalize(payload, provider="openai-codex"):
     }
 
 
+def latest_login(provider="openai-codex"):
+    """Read only login ordering metadata when omp retains several logins."""
+    database = HOME / ".omp/agent/agent.db"
+    if not database.is_file():
+        return None
+    connection = None
+    try:
+        connection = sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=2)
+        rows = connection.execute(
+            "SELECT id, created_at, CASE WHEN json_valid(CAST(data AS TEXT)) "
+            "THEN json_extract(CAST(data AS TEXT), '$.authorizedAt') END "
+            "FROM auth_credentials WHERE provider = ? AND credential_type = 'oauth' "
+            "AND disabled_cause IS NULL",
+            (provider,),
+        ).fetchall()
+    except sqlite3.Error:
+        return None
+    finally:
+        if connection is not None:
+            connection.close()
+    if len(rows) < 2:
+        return None
+    candidates = []
+    for credential_id, created, authorized in rows:
+        if not number(authorized):
+            authorized = created * 1000 if number(created) else None
+        if type(credential_id) is not int or not number(authorized):
+            return None
+        candidates.append((authorized, credential_id))
+    authorized, credential_id = max(candidates)
+    return credential_id, authorized
+
+
+def select_latest(payload, provider, latest):
+    if latest is None:
+        return payload
+    reports = payload.get("reports", [])
+    if not isinstance(reports, list):
+        raise ValueError("invalid usage reports")
+    selected = []
+    for report in reports:
+        if isinstance(report, dict) and report.get("provider") == provider:
+            metadata = report.get("metadata")
+            if not isinstance(metadata, dict) or metadata.get("credentialId") != latest[0]:
+                continue
+        selected.append(report)
+    result = dict(payload)
+    result["reports"] = selected
+    return result
+
+
 def cache_path(provider):
     return CACHE if provider == "openai-codex" else CACHE.with_name(f"native-{provider}.json")
 
@@ -126,7 +178,13 @@ def display(snapshot, error=""):
 
 def main():
     snapshots = {provider: saved(provider) for provider in PROVIDERS}
+    logins = {provider: latest_login(provider) for provider in PROVIDERS}
     errors = {}
+    for provider, latest in logins.items():
+        fetched = snapshots[provider].get("fetchedAt")
+        # Do not show the previous account's saved quota after a new login.
+        if latest is not None and (not number(fetched) or fetched < latest[1]):
+            snapshots[provider] = {}
     try:
         search_path = str(HOME / ".local/bin") + os.pathsep + os.environ.get("PATH", os.defpath)
         command = shutil.which("omp", path=search_path)
@@ -145,7 +203,7 @@ def main():
         payload = json.loads(result.stdout)
         for provider in PROVIDERS:
             try:
-                fresh = normalize(payload, provider)
+                fresh = normalize(select_latest(payload, provider, logins[provider]), provider)
                 publish(fresh, provider)
                 snapshots[provider] = fresh
             except (OSError, ValueError, TypeError, AttributeError):

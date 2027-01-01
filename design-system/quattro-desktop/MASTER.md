@@ -98,11 +98,11 @@ active applications, so the panel remains an opaque focused-monitor side sheet.
 - Knowledge is a project-scoped search workspace: registered project selector,
   Evidence / Context / Memory modes, query field and labelled Search action.
   Results show readable evidence, provenance and verification, never agent tasks.
-- The first viewport includes compact usage summaries for all three omp Codex
-  accounts. Usage limits expands them into separately ruled account ledgers with
+- The first viewport includes a compact usage summary for omp Codex Account 1.
+  Usage limits expands it into a separately ruled account ledger with
   real window durations, percentage remaining, reset countdown and update age.
-- Account 1 uses the existing canonical native provider. Accounts 2 and 3 use
-  their numbered omp providers. No login, logout, switch or credential controls.
+- Account 1 uses the existing canonical native provider and displays its most
+  recent login. No login, logout, switch or credential controls.
 - Status reports actual storage health, indexed files/documents, memory counts
   and semantic availability. Hybrid is shown only when the core reports it;
   lexical fallback remains explicit. No automatic indexing or core installation.

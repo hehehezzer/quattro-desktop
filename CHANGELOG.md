@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased — Single Codex account usage
+
+- Show only canonical omp Codex Account 1 after removing Accounts 2 and 3. When Account 1 retains multiple logins, display the most recently authorized login without changing credentials.
+
 ## Unreleased — Multi-account native omp usage
 
 - Display independent native omp Codex usage for Accounts 1, 2 and 3 (`openai-codex`, `openai-codex2`, `openai-codex3`), preserving the canonical Account 1 bar readout and independent per-account saved limits on partial failure.
